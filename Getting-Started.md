@@ -40,9 +40,11 @@ bash libapostol/install.sh
 The script prompts for:
 
 ```
-Project name [apostol]: myapp
+Project name [myapp]: myapp
 Project description [A project based on the Apostol framework.]: My first app
 ```
+
+> **Note:** The rest of this guide assumes the default project name `myapp`. If you chose a different name, substitute it in all commands and paths below.
 
 ### What You Get
 
@@ -88,8 +90,10 @@ Then create the required directories and start:
 
 ```bash
 mkdir -p logs
-./cmake-build-debug/myapp -c conf/default.json
+./cmake-build-debug/myapp -p . -c conf/default.json
 ```
+
+> **Why `-p .`?** The `-c` flag resolves the config path relative to the working prefix. Without `-p .`, the compiled-in default (`/etc/myapp/`) is used and the config file isn't found.
 
 > **Tip:** CLI flags are documented in [Configuration](Configuration). The most useful for development: `-c <config>` (config file), `-p <prefix>` (working directory), `-w <N>` (worker count).
 
@@ -274,7 +278,7 @@ if (pool_) {
 ### Step 4: Test
 
 ```bash
-./cmake-build-debug/myapp -c conf/default.json
+./cmake-build-debug/myapp -p . -c conf/default.json
 curl http://localhost:4977/api/v1/db/ping
 # → {"ok":true,"message":"OK"}
 ```

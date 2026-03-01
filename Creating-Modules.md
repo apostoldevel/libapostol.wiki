@@ -522,7 +522,7 @@ In `conf/default.json`:
 ```bash
 ./configure --debug --with-postgresql
 cmake --build cmake-build-debug --parallel 4
-./cmake-build-debug/myapp -c conf/default.json
+./cmake-build-debug/myapp -p . -c conf/default.json
 
 curl http://localhost:4977/api/v1/todos
 curl http://localhost:4977/docs          # Swagger UI
