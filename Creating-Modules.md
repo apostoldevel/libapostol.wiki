@@ -499,9 +499,9 @@ static inline void create_workers(Application& app)
 } // namespace apostol
 ```
 
-### Step 5: Add to CMakeLists.txt
+### Step 5: CMake auto-discovery
 
-Add the `.cpp` file to the `apostol_modules` target in the project's `CMakeLists.txt`.
+No CMake changes needed — `GLOB_RECURSE CONFIGURE_DEPENDS` on `src/modules/*.cpp` picks up new files automatically. CMake re-runs configure when files are added or removed.
 
 ### Step 6: Configure
 

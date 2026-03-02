@@ -29,20 +29,21 @@ Configuration values are resolved in this order (highest priority first):
 Usage: <app_name> [options]
 
 Options:
-  -d              Run as daemon (daemonize)
-  -s <signal>     Send signal to running instance:
-                    stop   — fast shutdown (SIGTERM)
-                    quit   — graceful shutdown (SIGQUIT)
-                    reload — reload config (SIGHUP)
-                    reopen — reopen log files (SIGUSR1)
-  -w <workers>    Override number of worker processes
-  -p <prefix>     Override configuration prefix path
-  -c <file>       Override configuration file path
-  -l <file>       Override error log file path
-  -g <file>       Override access log file path
-  -v              Show version and exit
-  -h              Show help and exit
-  -t              Test configuration and exit
+  -c, --config <file>         Configuration file path
+  -p, --prefix <path>         Set installation prefix path
+  -s, --signal <signal>       Send signal to running instance:
+                                stop   — fast shutdown (SIGTERM)
+                                quit   — graceful shutdown (SIGQUIT)
+                                reload — reload config (SIGHUP)
+                                reopen — reopen log files (SIGUSR1)
+  -w, --workers <n>           Number of worker processes
+  -d, --daemon                Run as daemon (daemonize)
+  -t, --test                  Test configuration and exit
+  -v, --version               Print version and exit
+  -V                          Print version and configure options
+  -l, --locale <locale>       Set locale (e.g. en_US.UTF-8)
+  -g, --global <directives>   Set global config directives
+  -h, --help                  Show help and exit
 ```
 
 ## Configuration Sections
@@ -73,7 +74,7 @@ Options:
     "access": "logs/access.log",
     "stream": "logs/stream.log",
     "postgres": "logs/postgres.log",
-    "max_size": 10485760,
+    "max_size": 104857600,
     "keep_rotated": 5,
     "compress": true
   }
@@ -87,7 +88,7 @@ Options:
 | `access` | string | `"logs/access.log"` | HTTP access log path |
 | `stream` | string | — | Stream log path (for UDP/stream modules) |
 | `postgres` | string | `"logs/postgres.log"` | PostgreSQL NOTICE/WARNING log path |
-| `max_size` | int | 10485760 (10 MB) | Log file rotation threshold in bytes |
+| `max_size` | int | 104857600 (100 MB) | Log file rotation threshold in bytes |
 | `keep_rotated` | int | 5 | Number of rotated log files to keep |
 | `compress` | bool | true | Gzip-compress rotated log files |
 
@@ -129,8 +130,8 @@ Options:
 |-----|------|---------|-------------|
 | `master` | bool | false | Enable master/worker process model (fork). When `false`, runs in single-process mode |
 | `helper` | bool | false | Fork a dedicated helper process for background modules (PGFetch, PGFile) |
-| `user` | string | `""` | Drop privileges to this user after binding ports |
-| `group` | string | `""` | Drop privileges to this group |
+| `user` | string | `"nobody"` | Drop privileges to this user after binding ports |
+| `group` | string | `"nogroup"` | Drop privileges to this group |
 | `limit_nofile` | int | 0 | Set `RLIMIT_NOFILE` (max open files). 0 = don't change |
 
 ### server
@@ -154,6 +155,20 @@ Options:
 | `backlog` | int | 4096 | TCP listen backlog. Must match kernel `net.core.somaxconn` for full effect |
 | `timeout` | int | 5000 | Connection timeout in milliseconds. 0 = no timeout |
 | `root` | string | `"www"` | Document root for static file serving (relative to `prefix`) |
+
+### cache
+
+```json
+{
+  "cache": {
+    "prefix": "cache/"
+  }
+}
+```
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `prefix` | string | `"cache/"` | Cache directory path (relative to `prefix`) |
 
 ### module
 
@@ -243,7 +258,7 @@ Modules access their config via `app.module_config("ModuleName")`, which returns
 |-----|------|---------|-------------|
 | `connect` | bool | false | Enable PostgreSQL connection pool. When `false`, no database connections are made |
 | `notice` | bool | false | Log PostgreSQL NOTICE messages to the postgres log file |
-| `timeout` | int | 10 | Connection timeout in seconds. 0 = no timeout |
+| `timeout` | int | 5 | Connection timeout in seconds. 0 = no timeout |
 
 **Connection roles:**
 
@@ -257,19 +272,20 @@ Modules access their config via `app.module_config("ModuleName")`, which returns
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| `conninfo` | string | `""` | Full libpq conninfo string (if set, individual fields are ignored) |
 | `host` | string | `""` | PostgreSQL host |
-| `port` | string | `"5432"` | PostgreSQL port |
+| `port` | string/int | `"5432"` | PostgreSQL port (accepts both string and number) |
 | `dbname` | string | `""` | Database name |
 | `user` | string | varies | Database user |
 | `password` | string | `""` | Database password |
-| `sslmode` | string | `"disable"` | SSL mode. **Must be `"disable"` for async libpq with level-triggered epoll** |
+| `sslmode` | string/bool | `"disable"` | SSL mode (`false` → `"disable"`, `true` → `"require"`) |
 
 **Pool settings:**
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `pool.min` | int | 1 | Minimum connections per pool |
-| `pool.max` | int | 5 | Maximum connections per pool |
+| `pool.min` | int | 1 | Minimum connections per pool (template config: 5) |
+| `pool.max` | int | 5 | Maximum connections per pool (template config: 10) |
 
 **Note:** The `helper` and `kernel` roles inherit unset fields from `worker`. Only fields that differ need to be specified.
 
@@ -284,6 +300,7 @@ libapostol constructs PostgreSQL connection strings (`conninfo`) from the JSON c
 | Variable | JSON equivalent |
 |----------|----------------|
 | `PGHOST` | `postgres.<role>.host` |
+| `PGHOSTADDR` | `postgres.<role>.host` (overrides `PGHOST`) |
 | `PGPORT` | `postgres.<role>.port` |
 | `PGDATABASE` | `postgres.<role>.dbname` |
 | `PGUSER` | `postgres.<role>.user` |
@@ -294,26 +311,21 @@ libapostol constructs PostgreSQL connection strings (`conninfo`) from the JSON c
 
 | Variable | Role | Field |
 |----------|------|-------|
-| `PGHOSTWORKER` | worker | host |
-| `PGPORTWORKER` | worker | port |
-| `PGUSERWORKER` | worker | user |
-| `PGPASSWORDWORKER` | worker | password |
-| `PGHOSTHELPER` | helper | host |
-| `PGPORTHELPER` | helper | port |
-| `PGUSERHELPER` | helper | user |
-| `PGPASSWORDHELPER` | helper | password |
-| `PGHOSTKERNEL` | kernel | host |
-| `PGPORTKERNEL` | kernel | port |
+| `PGHOSTAPI` | helper | host |
+| `PGPORTAPI` | helper | port |
+| `PGUSERAPI` | helper | user |
+| `PGPASSWORDAPI` | helper | password |
 | `PGUSERKERNEL` | kernel | user |
 | `PGPASSWORDKERNEL` | kernel | password |
-| `PGHOSTAPI` | worker | host (legacy alias) |
-| `PGPORTAPI` | worker | port (legacy alias) |
+
+Worker role has no role-specific env vars — use the standard `PG*` variables.
 
 **Resolution order for each field:**
 
-1. Role-specific env var (e.g., `PGHOSTWORKER`)
-2. Standard env var (e.g., `PGHOST`)
-3. JSON config value (e.g., `postgres.worker.host`)
+1. Role-specific env var (e.g., `PGHOSTAPI` for helper)
+2. `PGHOSTADDR` (overrides `PGHOST`)
+3. Standard env var (e.g., `PGHOST`)
+4. JSON config value (e.g., `postgres.helper.host`)
 
 ### Example
 
@@ -338,13 +350,13 @@ Given this config:
 The resulting conninfo for the worker pool:
 
 ```
-host=localhost port=5432 dbname=mydb user=daemon password=secret sslmode=disable connect_timeout=10
+host=localhost port=5432 dbname=mydb user=daemon password=secret sslmode=disable connect_timeout=5
 ```
 
 With environment override `PGHOST=db.production.local`:
 
 ```
-host=db.production.local port=5432 dbname=mydb user=daemon password=secret sslmode=disable connect_timeout=10
+host=db.production.local port=5432 dbname=mydb user=daemon password=secret sslmode=disable connect_timeout=5
 ```
 
 ## Environment Variable Expansion in JSON

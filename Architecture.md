@@ -28,13 +28,15 @@ EventLoop::run()
 **Key API:**
 
 ```cpp
+static constexpr TimerId kInvalidTimer = -1;
+
 // I/O
 void add_io(int fd, uint32_t events, IOCallback cb);
 void modify_io(int fd, uint32_t events);
 void remove_io(int fd);         // does NOT close fd
 
-// Timers (interval in milliseconds)
-TimerId add_timer(int interval_ms, TimerCallback cb, bool repeat = true);
+// Timers (std::chrono interval)
+TimerId add_timer(std::chrono::milliseconds interval, TimerCallback cb, bool repeat = true);
 void cancel_timer(TimerId id);
 
 // Signals (blocked in process, delivered via signalfd)
@@ -42,14 +44,15 @@ void add_signal(int signum, SignalCallback cb);
 void remove_signal(int signum);
 
 void run();                     // blocks until stop()
-void stop();                    // safe to call from callbacks
+void stop() noexcept;           // safe to call from callbacks
+bool running() const noexcept;  // true while run() is executing
 ```
 
 **Important:** EventLoop copies callbacks. Mutable state captured by value in a lambda will not persist across invocations. Use `std::shared_ptr` for mutable shared state.
 
 ## Process Model
 
-libapostol supports four process roles, controlled by the JSON config:
+libapostol supports six process roles, controlled by the JSON config:
 
 ```
                          ┌────────────────────────────────────┐
@@ -84,23 +87,28 @@ libapostol supports four process roles, controlled by the JSON config:
 ```
 main()
   └─ Application::run(argc, argv)
-       ├─ Parse CLI flags (-d, -s, -w, -p, -c, -l, -g)
-       ├─ load_config()        → Config from JSON + env expansion
-       ├─ install_crash_handler() → backtrace on SIGSEGV/SIGBUS/SIGFPE/SIGABRT
-       ├─ on_start()           → user hook (master/single, once)
+       ├─ parse_args()           → CLI flags (-d, -t, -c, -p, -s, -w, -v, -V, -l, -g, -h)
+       ├─ init_logging()         → Logger initialization
+       ├─ load_config()          → Config from JSON + env expansion
+       ├─ install_crash_handler() → backtrace on SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT
+       ├─ create_custom_processes() → virtual hook to register custom processes
        │
        ├─ [single mode]
+       │    ├─ on_start()            → user hook (once, before loop)
        │    └─ single_run()
+       │         ├─ setup_crash_altstack()
        │         ├─ EventLoop + signal handlers
        │         ├─ on_worker_start(loop)  → register modules, start HTTP server
        │         └─ loop.run()
        │
        └─ [master mode]
-            ├─ master_run()
-            │    ├─ Fork workers (N)
-            │    ├─ Fork helper (if process.helper=true)
-            │    ├─ Fork custom processes
-            │    └─ Signal loop: SIGCHLD (reap/respawn), SIGTERM/SIGQUIT (shutdown)
+            ├─ on_start()            → user hook (once, before forks)
+            ├─ Fork helper (if process.helper=true)
+            ├─ Fork custom processes
+            ├─ Fork workers (N)
+            ├─ master_run()          → signal loop only (no forking)
+            │    └─ SIGCHLD (reap/respawn), SIGTERM/SIGQUIT (shutdown),
+            │       SIGHUP (rolling restart), SIGWINCH, SIGUSR1
             │
             ├─ worker_run()           (in each worker child)
             │    ├─ setup_crash_altstack()
@@ -112,6 +120,7 @@ main()
             │    ├─ setup_crash_altstack()
             │    ├─ EventLoop + signal handlers
             │    ├─ on_helper_start(loop)
+            │    ├─ Heartbeat timer (1s)
             │    └─ loop.run()
             │
             └─ custom_process_run()   (in each custom process child)
@@ -126,7 +135,8 @@ main()
 
 - `install_crash_handler(log_file)` — called once in `Application::run()` after config is loaded
 - `setup_crash_altstack()` — called in each child after fork (POSIX does **not** inherit `sigaltstack` through fork)
-- On SIGSEGV/SIGBUS/SIGFPE/SIGABRT: logs backtrace with `dladdr()` offsets, then re-raises with `SIG_DFL` for core dump
+- `set_crash_log_path(log_file)` — update log path without re-installing handlers (e.g. after SIGHUP config reload)
+- On SIGSEGV/SIGFPE/SIGILL/SIGBUS/SIGABRT: logs backtrace with `dladdr()` offsets, then re-raises with `SIG_DFL` for core dump
 - PIE/ASLR safe: uses `addr2line -f -C -p <offset>` for file:line resolution
 
 ## Signal Handling
@@ -141,6 +151,7 @@ All signals are blocked in the process and delivered via `signalfd` through the 
 | `SIGQUIT` | Graceful shutdown: send SIGQUIT to children, wait for exit |
 | `SIGHUP` | Reload config, rolling restart of workers |
 | `SIGWINCH` | Gracefully stop workers (keep master running) |
+| `SIGUSR1` | Reopen master logs, forward SIGUSR1 to all children |
 | `SIGCHLD` | Reap exited children; respawn if not shutting down; cancel kill timer if all exited |
 
 ### Worker / Helper / Custom Process
@@ -168,6 +179,8 @@ Modules are the extension mechanism for handling HTTP requests. They are registe
 
 ```
 Module (base interface)
+  ├─ name() → string_view          // identifier shown in logs
+  ├─ enabled() → bool              // when false, excluded from dispatch and heartbeat
   ├─ execute(req, resp) → bool     // return true = handled
   ├─ heartbeat(now)                // called every 1s
   ├─ on_start() / on_stop()       // lifecycle hooks
@@ -176,7 +189,7 @@ Module (base interface)
        ├─ check_location(req)      // path filter (override)
        ├─ init_methods()           // register HTTP method handlers
        ├─ CORS handling            // automatic
-       ├─ reply_error(), reply_json(), serve_file()
+       ├─ reply_error(), reply_pg(), serve_file()
        │
        └─ RoutedModule (path routing + OpenAPI spec generation)
             ├─ init_routes()       // register routes with RouteBuilder
@@ -242,9 +255,9 @@ Every enabled module receives a `heartbeat(now)` call once per second. Uses:
    │    └─  (connection stays open, waiting for callback)
    │
    └─ [WebSocket upgrade]
-        is_ws_upgrade(req)? → ws_upgrade(conn, req)
+        is_ws_upgrade(req)? → ws_upgrade(conn, req) → optional<WsConnection>
         │  Send 101 Switching Protocols
-        │  Return WsConnection
+        │  Return WsConnection (owns TCP fd)
         └─ Register WsConnection with EventLoop
            On message: ws_handler callback
 ```
@@ -280,10 +293,10 @@ void handle_request(const HttpRequest& req, HttpResponse& resp) {
    │
 2. is_ws_upgrade(req) → true
    │
-3. ws_upgrade(http_conn, req)
+3. ws_upgrade(http_conn, req) → std::optional<WsConnection>
    │  ├─ Compute Sec-WebSocket-Accept
    │  ├─ Send 101 Switching Protocols
-   │  └─ Return WsConnection (owns TCP fd)
+   │  └─ Return WsConnection (owns TCP fd) or nullopt
    │
 4. Register WsConnection with EventLoop
    │
@@ -318,7 +331,7 @@ PgPool(loop, conninfo, min=1, max=5, pg_logger)
   │    ├─ Check pending NOTIFY messages → NotifyHandler
   │    └─ Pick next queued query or mark connection idle
   │
-  ├─ listen(channel, handler)
+  ├─ listen(channel, handler) / unlisten(channel)
   │    ├─ Dedicated listener connection (never used for queries)
   │    └─ LISTEN <channel> → NotifyHandler(channel, payload)
   │
