@@ -5,6 +5,7 @@
 - [Configuration](Configuration)
 - [Creating Modules](Creating-Modules)
 - [Creating Processes](Creating-Processes)
+- [API Reference](API-Reference)
 
 ---
 

@@ -50,6 +50,7 @@ All three optional dependencies can be disabled for a minimal build:
 - **[Configuration](Configuration)** — JSON config reference, CLI flags, environment variables
 - **[Creating Modules](Creating-Modules)** — Module hierarchy, RoutedModule, RouteBuilder API, examples
 - **[Creating Processes](Creating-Processes)** — ProcessModule, CustomProcess, BotSession, LISTEN/NOTIFY
+- **[API Reference](API-Reference)** — complete catalog of public API (all 36 headers)
 
 ## Template Projects
 
