@@ -1008,6 +1008,7 @@ Per-site configuration loaded from conf/sites/*.json.
 |-------|------|-------------|
 | `identifier` | `string` | Login page URL |
 | `secret` | `string` | Password page URL |
+| `consent` | `string` | Consent screen URL (`prompt=consent`) |
 | `callback` | `string` | Success redirect URL |
 | `error` | `string` | Error redirect URL |
 | `debug` | `string` | Debug redirect URL |
