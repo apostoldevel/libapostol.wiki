@@ -136,6 +136,23 @@ Options:
 
 ### server
 
+
+> **`listen` and address families.** The listening socket is a dual-stack AF_INET6
+> socket, so the four spellings of "everywhere" — `"0.0.0.0"`, `"::"`, `"*"` and the
+> empty string — all bind `in6addr_any` and accept both IPv4 and IPv6. This differs
+> from nginx and PostgreSQL, where `0.0.0.0` means IPv4 only; the key offers no way
+> to ask for IPv4 alone.
+>
+> A literal address binds exactly that address. `"127.0.0.1"` is therefore IPv4
+> loopback **only**: a client connecting to `[::1]` is refused, which matters when a
+> local proxy is configured with `proxy_pass http://localhost:…` and the resolver
+> answers `::1` first. Use `"::"` to accept both loopbacks.
+>
+> Host names are not resolved — `"localhost"` is rejected at startup rather than
+> guessed at. An address the machine has not been given yet is accepted
+> (`IP_FREEBIND`), so a DHCP lease or a tunnel that comes up after the service does
+> not turn into a restart loop.
+
 ```json
 {
   "server": {
@@ -150,7 +167,7 @@ Options:
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `listen` | string | `"0.0.0.0"` | Bind address. Use `"127.0.0.1"` for localhost-only, `"0.0.0.0"` for all interfaces |
+| `listen` | string | `"0.0.0.0"` | Bind address — an IP literal, not a host name. `"0.0.0.0"`, `"::"`, `"*"` and `""` all mean every interface; anything else binds that address only. See the note below |
 | `port` | int | 4977 | HTTP server port |
 | `backlog` | int | 4096 | TCP listen backlog. Must match kernel `net.core.somaxconn` for full effect |
 | `timeout` | int | 5000 | Connection timeout in milliseconds. 0 = no timeout |
